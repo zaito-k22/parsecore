@@ -61,9 +61,9 @@ def _document():
             "currency": "EUR",
         },
         "amounts": {
-            "subtotal": "100,10",
-            "tax_total": "19,02",
-            "total": "119,12",
+            "subtotal": 100.10,
+            "tax_total": 19.02,
+            "total": 119.12,
         },
         "warnings": [],
     }
