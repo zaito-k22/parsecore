@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -93,7 +94,23 @@ def test_process_persists_invoice_extraction_and_decimal(db_session, tmp_path):
     result = _process(service, content)
 
     assert result["duplicate"] is False
-    assert result["invoice"] == _document()
+
+    # Verificar estructura normalizada de la respuesta
+    invoice_response = result["invoice"]
+    assert "supplier" in invoice_response
+    assert "invoice" in invoice_response
+    assert "amounts" in invoice_response
+    assert "warnings" in invoice_response
+    assert "customer" not in invoice_response  # No existía en document original
+
+    # Verificar fecha normalizada a ISO
+    assert invoice_response["invoice"]["date"] == "2024-03-15"
+    assert invoice_response["invoice"]["currency"] == "EUR"
+
+    # Verificar importes son numéricos
+    assert invoice_response["amounts"]["subtotal"] == 100.10
+    assert invoice_response["amounts"]["tax_total"] == 19.02
+    assert invoice_response["amounts"]["total"] == 119.12
 
     db_session.expire_all()
     invoice = db_session.get(Invoice, result["invoice_id"])
@@ -120,6 +137,9 @@ def test_process_persists_invoice_extraction_and_decimal(db_session, tmp_path):
     assert invoice.deleted_at is None
     assert invoice.created_at is not None
     assert invoice.updated_at is not None
+
+    # Verificar raw_json conserva el documento original
+    assert json.loads(invoice.raw_json) == _document()
 
     from app.models.extraction import Extraction
     extraction = db_session.scalar(select(Extraction))
