@@ -20,7 +20,7 @@ from app.models.audit_event import AuditEvent
 from app.models.extraction import Extraction
 from app.models.invoice import Invoice
 from app.repositories.invoice_repository import InvoiceRepository
-from app.services.normalization.service import to_invoice_fields
+from app.services.normalization.service import parse_amount, to_invoice_fields
 from app.services.storage.backend import StorageBackend
 from app.services.storage.local import LocalStorageBackend
 
@@ -29,6 +29,118 @@ logger = logging.getLogger(__name__)
 OCR_ENGINE = "paddleocr"
 PROMPT_VERSION = "invoice_prompt_v1"
 AUDIT_ACTOR = "legacy-api"
+
+
+_MONETARY_AMOUNT_FIELDS = {"subtotal", "discount", "tax_total", "retentions", "total"}
+
+
+def _normalize_amount(value) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    decimal = parse_amount(value)
+    return float(decimal) if decimal is not None else None
+
+
+def _normalize_number(value) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    decimal = parse_amount(value)
+    return float(decimal) if decimal is not None else None
+
+
+def _merge_amounts(original_amounts: dict) -> dict:
+    if not original_amounts:
+        return {}
+    result = {}
+    for key, value in original_amounts.items():
+        if key in _MONETARY_AMOUNT_FIELDS:
+            result[key] = _normalize_amount(value)
+        else:
+            result[key] = value
+    return result
+
+
+def _normalize_taxes(original_taxes: list) -> list:
+    if not original_taxes:
+        return []
+    result = []
+    for tax in original_taxes or []:
+        normalized = {}
+        if "name" in tax:
+            normalized["name"] = tax["name"]
+        if "rate" in tax:
+            normalized["rate"] = _normalize_number(tax["rate"])
+        if "amount" in tax:
+            normalized["amount"] = _normalize_amount(tax["amount"])
+        for key, val in tax.items():
+            if key not in ("name", "rate", "amount"):
+                normalized[key] = val
+        result.append(normalized)
+    return result
+
+
+def _normalize_items(original_items: list) -> list:
+    if not original_items:
+        return []
+    result = []
+    for item in original_items or []:
+        normalized = {}
+        if "description" in item:
+            normalized["description"] = item["description"]
+        if "quantity" in item:
+            normalized["quantity"] = _normalize_number(item["quantity"])
+        if "unit_price" in item:
+            normalized["unit_price"] = _normalize_amount(item["unit_price"])
+        if "subtotal" in item:
+            normalized["subtotal"] = _normalize_amount(item["subtotal"])
+        if "tax" in item:
+            normalized["tax"] = _normalize_amount(item["tax"])
+        for key, val in item.items():
+            if key not in ("description", "quantity", "unit_price", "subtotal", "tax"):
+                normalized[key] = val
+        result.append(normalized)
+    return result
+
+
+def _build_invoice_response(document: dict, invoice: Invoice) -> dict:
+    original_invoice = document.get("invoice", {}) or {}
+    original_supplier = document.get("supplier")
+    original_customer = document.get("customer")
+    original_amounts = document.get("amounts", {}) or {}
+    original_taxes = document.get("taxes", []) or []
+    original_items = document.get("items", []) or []
+    additional_fields = document.get("additional_fields", {})
+    warnings = document.get("warnings", []) or []
+
+    currency = original_invoice.get("currency") or invoice.currency
+    response = {
+        "invoice": {
+            "number": original_invoice.get("number"),
+            "date": invoice.issue_date.isoformat() if invoice.issue_date else None,
+            "currency": currency,
+            **{k: v for k, v in original_invoice.items() 
+               if k not in ("number", "date") and k != "currency"},
+        },
+        "amounts": _merge_amounts(original_amounts),
+        "warnings": warnings,
+    }
+
+    if original_supplier:
+        response["supplier"] = original_supplier
+    if original_customer:
+        response["customer"] = original_customer
+    if original_taxes:
+        response["taxes"] = _normalize_taxes(original_taxes)
+    if original_items:
+        response["items"] = _normalize_items(original_items)
+    if additional_fields:
+        response["additional_fields"] = additional_fields
+
+    return response
 
 
 class InvoiceService:
@@ -214,7 +326,7 @@ class InvoiceService:
             "success": True,
             "invoice_id": invoice.id,
             "filename": filename,
-            "invoice": document,
+            "invoice": _build_invoice_response(document, invoice),
             "duplicate": False,
         }
 
@@ -343,7 +455,7 @@ class InvoiceService:
             "success": True,
             "invoice_id": invoice.id,
             "filename": invoice.original_filename,
-            "invoice": document,
+            "invoice": _build_invoice_response(document, invoice),
             "duplicate": True,
         }
 

@@ -50,6 +50,19 @@ La estructura debe ser exactamente esta:
         "total": null
     },
 
+    // Importes: deben ser números JSON puros, sin símbolos, códigos de moneda ni separadores de miles.
+    // - Quitar símbolos ($, €, $ etc.) y códigos de moneda de los valores numéricos.
+    // - El código de moneda va en el campo "currency" de forma independiente.
+    // - Separadores de miles (puntos o comas usados como miles) deben eliminarse.
+    // - Usar punto (.) como separador decimal.
+    // - Si un importe no aparece en el documento, usar null.
+    // - No inventar ni completar valores que no existan en el documento.
+    // - Respetar la precisión decimal del documento (máximo 2 decimales).
+    // - Ejemplos de normalización:
+    //   * EUR: "1.451 €" → 1451.00,  "1.451,50 EUR" → 1451.50
+    //   * USD: "$1,451.50 USD" → 1451.50
+    //   * MXN: "$5,000 MXN" → 5000.00
+
     "taxes": [
         {
             "name": null,
